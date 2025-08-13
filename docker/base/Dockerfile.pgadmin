@@ -1,0 +1,19 @@
+FROM dpage/pgadmin4
+
+ENV PGADMIN_DEFAULT_EMAIL="admin@pgadmin.org"
+ENV PGADMIN_DEFAULT_PASSWORD="password"
+ENV PGADMIN_CONFIG_SERVER_MODE="False"
+ENV PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED="False"
+
+ENV POSTGRES_HOST="postgres"
+ENV POSTGRES_PORT="5432"
+ENV POSTGRES_DB="*"
+
+USER root
+COPY pgadmin-entrypoint.sh /pgadmin-entrypoint.sh
+RUN chmod +x /pgadmin-entrypoint.sh && \
+    touch /pgadmin4/servers.json && \
+    chown pgadmin:root /pgadmin4/servers.json
+USER pgadmin
+
+ENTRYPOINT /pgadmin-entrypoint.sh

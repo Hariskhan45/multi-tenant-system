@@ -1,0 +1,124 @@
+version: '3'
+services:
+  # PostgreSQL database service
+  base-db:
+    build:
+      context: docker/base
+      dockerfile: Dockerfile.pgsql
+    container_name: base-pgsql
+    restart: unless-stopped
+    ports:
+      - 5433:5432
+    environment:
+      - POSTGRES_USER=dbuser
+      - POSTGRES_PASSWORD=dbpassword
+      - POSTGRES_MULTIPLE_DATABASES=registration,learning
+    volumes:
+      - vol-pgsql:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "pg_isready",
+          "-q",
+          "-d",
+          "dbuser",
+          "-U",
+          "dbuser"
+        ]
+      retries: 3
+      timeout: 5s
+
+  # pgAdmin service
+  base-pgadmin:
+    build:
+      context: docker/base
+      dockerfile: Dockerfile.pgadmin
+    container_name: base-pgadmin
+    restart: unless-stopped
+    ports:
+      - 5050:80
+    environment:
+      - POSTGRES_HOST=base-db
+      - POSTGRES_USER=dbuser
+      - POSTGRES_PASSWORD=dbpassword
+    depends_on:
+      - base-db
+
+  # Redis service
+  base-redis:
+    image: redis
+    container_name: base-redis
+    restart: unless-stopped
+    ports:
+      - 6379:6379
+    volumes:
+      - vol-redis:/data
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      retries: 3
+      timeout: 5s
+
+  # MinIO service
+  base-minio:
+    image: minio/minio
+    container_name: base-minio
+    restart: unless-stopped
+    ports:
+      - 9000:9000
+      - 8900:8900
+    environment:
+      - MINIO_ROOT_USER=minio_access_key
+      - MINIO_ROOT_PASSWORD=minio_secret_key
+    volumes:
+      - vol-minio:/data/minio
+    command: minio server /data/minio --console-address ":8900"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "curl",
+          "-f",
+          "http://base-minio:9000/minio/health/live"
+        ]
+      retries: 3
+      timeout: 5s
+
+  # Bucket creation service
+  base-createbuckets:
+    build:
+      context: docker/base
+      dockerfile: Dockerfile.mc
+    container_name: base-createbuckets
+    restart: "no"
+    environment:
+      - MINIO_HOST=base-minio
+      - MINIO_PORT=9000
+      - MINIO_ROOT_USER=minio_access_key
+      - MINIO_ROOT_PASSWORD=minio_secret_key
+      - MINIO_BUCKET_NAMES=registration,learning
+    depends_on:
+      - base-minio
+
+  # Zipkin service
+  base-zipkin:
+    image: openzipkin/zipkin
+    container_name: base-zipkin
+    restart: unless-stopped
+    ports:
+      - "9411:9411"
+
+# Default network
+networks:
+  default:
+    name: eschool-network
+    external: true
+
+# Persistent data volumes
+volumes:
+  vol-pgsql:
+    driver: local
+  vol-redis:
+    driver: local
+  vol-minio:
+    driver: local

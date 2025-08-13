@@ -1,0 +1,85 @@
+pipeline {
+    agent {
+        kubernetes {
+            cloud 'eks-eschool-staging'
+            yamlFile '.jenkins/default-pod-template.yaml'
+        }
+    }
+    environment {
+        PATH = "/kaniko:/busybox:$PATH"
+        ECR_REPOSITORY = '310830963532.dkr.ecr.eu-central-1.amazonaws.com'
+        SCANNER_HOME = tool 'sonar'
+        PROJECT_NAME = "creativeadvtech:eschool-registration-admin"
+    }
+    options {
+        ansiColor('xterm')
+	parallelsAlwaysFailFast()
+    }
+    stages {
+        stage('Make version') {
+            steps {
+                script {
+                    env.shaVersion = sh(returnStdout: true, script: "git rev-parse --short=7 HEAD").trim()
+                    currentBuild.description = "${env.shaVersion}"
+                }
+            }
+        }
+        stage('Static code analysis') {
+	    tools {
+		nodejs 'Nodejs'
+	    }
+	    steps{
+		withSonarQubeEnv('sonarqube'){
+		    sh '''
+			$SCANNER_HOME/bin/sonar-scanner -Dsonar.projectKey=$PROJECT_NAME
+		    '''
+		}
+	    }
+	}
+	stage('Build') {
+            parallel {
+                stage('Build Nginx') {
+		    steps {
+			container(name: 'builder', shell: '/busybox/sh') {
+			    sh '''
+				   /kaniko/executor --context ./ --dockerfile docker/app/Dockerfile.nginx --destination=${ECR_REPOSITORY}/eschool-registration-admin:nginx-${GIT_COMMIT:0:7}
+			       '''
+			}
+		    }
+		}
+		stage('Build App') {
+                    agent {
+                        kubernetes {
+                            cloud 'eks-eschool-staging'
+                            yamlFile '.jenkins/default-pod-template.yaml'
+                        }
+                    }
+		    steps {
+			container(name: 'builder', shell: '/busybox/sh') {
+			    sh '''
+				   /kaniko/executor --context ./ --dockerfile docker/app/Dockerfile.app --destination=${ECR_REPOSITORY}/eschool-registration-admin:app-${GIT_COMMIT:0:7}
+			       '''
+			}
+		    }
+		}
+	    }
+        }
+	stage('Trigger of Dev Environment Deployment') {
+            when {
+                expression { env.BRANCH_NAME == 'master' }
+                beforeOptions true
+                beforeInput true
+                beforeAgent true
+            }
+	    steps {
+	        script {
+		    build job: 'eschool/registration-admin/deploy', 
+                        parameters: [
+                            string(name: 'ENVIRONMENT', value: "dev"),
+                            string(name: 'IMAGETAG', value: env.shaVersion)
+                        ]
+		}
+	    }
+	}
+    }
+}

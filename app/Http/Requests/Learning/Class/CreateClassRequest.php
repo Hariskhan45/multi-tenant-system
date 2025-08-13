@@ -1,0 +1,40 @@
+<?php
+
+namespace App\Http\Requests\Learning\Class;
+
+use App\Models\Learning\EClass;
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
+
+class CreateClassRequest extends FormRequest
+{
+    /**
+     * Determine if the user is authorized to make this request.
+     */
+    public function authorize(): bool
+    {
+        return Gate::allows('create', [EClass::class, $this->input('directorate_id')]);
+    }
+
+    /**
+     * Get the validation rules that apply to the request.
+     *
+     * @return array<string, \Illuminate\Contracts\Validation\ValidationRule|array|string>
+     */
+    public function rules(): array
+    {
+        return [
+            'name' => [
+                'required',
+                 'max:150',
+                 Rule::unique('learning_pgsql.classes')->where(function ($query) {
+                    return $query->where('directorate_id', $this->directorate_id)
+                                ->where('stage_id', $this->stage_id);
+                })
+            ],
+            'directorate_id' => ['required', 'exists:learning_pgsql.directorates,id'],
+            'stage_id' => ['required', 'exists:learning_pgsql.stages,id']
+        ];
+    }
+}

@@ -1,0 +1,153 @@
+version: "3"
+services:
+  #PHP Service
+  admin:
+    build:
+      context: .
+      dockerfile: docker/dev/Dockerfile-app
+    container_name: es-admin
+    restart: unless-stopped
+    volumes:
+      - ./:/var/www
+    networks:
+      - es-network
+    depends_on:
+      - pgsql
+      - redis
+      - minio
+
+  #Nginx Service
+  adminwebserver:
+    build:
+      context: .
+      dockerfile: docker/dev/Dockerfile-nginx
+    container_name: es-admin-webserver
+    restart: unless-stopped
+    ports:
+      - 80:80
+    networks:
+      - es-network
+    environment:
+      - PHP_FPM_ADDRESS=admin:9000
+      - NGINX_PORT=80
+
+  #Postgres Service
+  pgsql:
+    image: "postgres:13"
+    container_name: es-db
+    restart: unless-stopped
+    tty: true
+    ports:
+      - "5432:5432"
+    environment:
+      PGPASSWORD: "${DB_PASSWORD:-password}"
+      POSTGRES_DB: "${DB_DATABASE:-registration}"
+      POSTGRES_USER: "${DB_USERNAME:-root}"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:-password}"
+    volumes:
+      - "espgsql:/var/lib/postgresql/data"
+    networks:
+      - es-network
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "pg_isready",
+          "-q",
+          "-d",
+          "${DB_DATABASE}",
+          "-U",
+          "${DB_USERNAME}"
+        ]
+      retries: 3
+      timeout: 5s
+
+  #   #PgAdmin Service
+  #   pgadmin:
+  #     image: dpage/pgadmin4
+  #     container_name: es-pgadmin
+  #     restart: unless-stopped
+  #     tty: true
+  #     ports:
+  #       - "5050:80"
+  #     environment:
+  #       PGADMIN_DEFAULT_EMAIL: root@eschool.com
+  #       PGADMIN_DEFAULT_PASSWORD: password
+  #     networks:
+  #       - es-network
+  #     depends_on:
+  #       - pgsql
+
+  #Redis Service
+  redis:
+    image: "redis:alpine"
+    container_name: es-redis
+    restart: unless-stopped
+    tty: true
+    ports:
+      - "6379:6379"
+    volumes:
+      - "esredis:/data"
+    networks:
+      - es-network
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      retries: 3
+      timeout: 5s
+
+  #MinIO Service
+  minio:
+    image: minio/minio:latest
+    container_name: es-storage
+    restart: unless-stopped
+    tty: true
+    ports:
+      - 9000:9000
+      - 8900:8900
+    environment:
+      MINIO_ROOT_USER: esminio
+      MINIO_ROOT_PASSWORD: password
+    volumes:
+      - esminio:/data/minio
+    networks:
+      - es-network
+    command: minio server /data/minio --console-address ":8900"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "curl",
+          "-f",
+          "http://localhost:9000/minio/health/live"
+        ]
+      retries: 3
+      timeout: 5s
+
+  #CreatingBuckets Service
+  createbuckets:
+    image: minio/mc:latest
+    container_name: es-createbuckets
+    restart: "no"
+    tty: true
+    entrypoint: >
+      /bin/sh -c "
+        /usr/bin/mc config host rm local;
+        /usr/bin/mc config host add  --quiet --api s3v4 local http://minio:9000 esminio password;
+        /usr/bin/mc mb --quiet local/${MAIN_BUCKET:-eschool}/;
+        /usr/bin/mc anonymous set public local/${MAIN_BUCKET:-eschool};
+        exit 0;
+        "
+    networks:
+      - es-network
+    depends_on:
+      - minio
+networks:
+  es-network:
+    driver: bridge
+volumes:
+  espgsql:
+    driver: local
+  esredis:
+    driver: local
+  esminio:
+    driver: local
